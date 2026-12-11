@@ -9,7 +9,8 @@ from .models import User, ElevProfile, ProfesorProfile, Materie
 class CustomUserCreationForm(UserCreationForm):
     class Meta(UserCreationForm.Meta):
         model = User
-        fields = ('username', 'first_name', 'last_name', 'rol', 'numar_telefon') # Am adăugat câmpurile noi
+        # Fără 'rol': conturile noi sunt de elev; doar staff-ul promovează profesori din admin
+        fields = ('username', 'first_name', 'last_name', 'numar_telefon')
         
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

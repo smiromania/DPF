@@ -16,3 +16,6 @@ DPF/Ai/t5_small_summarizer
 DPF/Ai/t5_small_summarizer/model.safetensors
 
 DPF/Ai/t5_small_summarizer/training_args.bin
+
+.DS_Store
+*.pyc

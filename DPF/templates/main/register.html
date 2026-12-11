@@ -21,7 +21,7 @@
       </div>
     </fieldset>
 
-    <fieldset id="elev-fields" class="fieldset" style="display:none;">
+    <fieldset id="elev-fields" class="fieldset">
       <legend>Profil Elev</legend>
       <div class="form-grid">
         {% for field in elev_form %}
@@ -34,41 +34,7 @@
       </div>
     </fieldset>
 
-    <fieldset id="prof-fields" class="fieldset" style="display:none;">
-      <legend>Profil Profesor</legend>
-      <div class="form-grid">
-        {% for field in prof_form %}
-          <div class="form-field">
-            <label>{{ field.label }}{% if field.field.required %}*{% endif %}</label>
-            {{ field }}
-            {% if field.errors %}<div class="error">{{ field.errors|striptags }}</div>{% endif %}
-          </div>
-        {% endfor %}
-      </div>
-    </fieldset>
-
     <button class="btn btn--primary" type="submit">Creează cont</button>
   </form>
 </section>
-{% endblock %}
-
-{% block extra_js %}
-<script>
-  // Show Elev/Profesor fields based on user_form 'rol'
-  (function(){
-    const elevBox = document.getElementById('elev-fields');
-    const profBox = document.getElementById('prof-fields');
-    function toggle(){
-      const sel = document.querySelector('[name$="rol"]'); // works for 'rol' within form prefix
-      if(!sel){ elevBox.style.display='none'; profBox.style.display='none'; return; }
-      const val = (sel.value || '').toUpperCase();
-      elevBox.style.display = val === 'ELEV' ? '' : 'none';
-      profBox.style.display = val === 'PROFESOR' ? '' : 'none';
-    }
-    document.addEventListener('change', e => {
-      if(e.target && e.target.name && e.target.name.endsWith('rol')) toggle();
-    });
-    toggle();
-  })();
-</script>
 {% endblock %}

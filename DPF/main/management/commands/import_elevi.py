@@ -2,7 +2,7 @@
 
 import csv
 import string
-import random
+import secrets
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from main.models import User, ElevProfile
@@ -34,7 +34,7 @@ class Command(BaseCommand):
         """Generează o parolă temporară simplă"""
         # Poți face parola mai complexă dacă dorești
         chars = string.ascii_letters + string.digits
-        return ''.join(random.choice(chars) for i in range(length))
+        return ''.join(secrets.choice(chars) for i in range(length))
 
     @transaction.atomic  # Folosim o tranzacție: dacă un elev dă eroare, nu se creează niciunul
     def handle(self, *args, **options):
@@ -97,10 +97,11 @@ class Command(BaseCommand):
                         self.stdout.write(self.style.SUCCESS(f"SUCCESS: Cont creat pentru {username} ({last_name} {first_name})"))
 
                     except Exception as e:
-                         self.stdout.write(self.style.ERROR(f"Eroare la rândul {row}: {e}"))
-                         # Datorită @transaction.atomic, dacă apare o eroare aici,
-                         # nicio modificare din acest fișier nu va fi salvată.
+                        # Re-ridicăm ca @transaction.atomic să anuleze tot importul și să nu raportăm conturi inexistente
+                        raise CommandError(f"Eroare la rândul {row}: {e}. Niciun cont nu a fost creat.")
 
+        except CommandError:
+            raise
         except FileNotFoundError:
             raise CommandError(f"Fișierul '{file_path}' nu a fost găsit.")
         except Exception as e:

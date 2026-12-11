@@ -18,7 +18,6 @@ from django.core.cache import cache
 from django.db import transaction
 from django.views.decorators.http import require_POST
 from django import forms # Necesar pentru 'raise forms.ValidationError'
-from Ai.ai_pipeline import run_full_pipeline  # adjust import
 from .models import MaterialDidactic, User, ElevProfile, ProfesorProfile, Lectie, Mesaj # Adaugă Mesaj
 from django.db.models import Q, Count, Max  # Asigură-te că Q este importat
 from django.http import HttpResponse
@@ -39,7 +38,6 @@ REZUMAT_FEREASTRA_SECUNDE = 60
 from .forms import (
     CustomUserCreationForm, 
     ElevProfileForm, 
-    ProfesorProfileForm, 
     ImportEleviForm,
     PozaProfilForm,
 )
@@ -48,7 +46,7 @@ from .forms import (
 import csv
 import io
 import string
-import random
+import secrets
 
 # --- Funcții ajutătoare pentru generare conturi ---
 # (Acestea stau aici, NU în interiorul altei funcții)
@@ -66,7 +64,7 @@ def generate_username(last_name, first_name):
 def generate_password(length=10):
     """Generează o parolă temporară simplă"""
     chars = string.ascii_letters + string.digits
-    return ''.join(random.choice(chars) for i in range(length))
+    return ''.join(secrets.choice(chars) for i in range(length))
 
 
 # --- 1. View-ul pentru Homepage (Acasă) ---
@@ -101,27 +99,17 @@ def register_view(request):
     if request.method == 'POST':
         user_form = CustomUserCreationForm(request.POST)
         elev_form = ElevProfileForm(request.POST)
-        prof_form = ProfesorProfileForm(request.POST)
         
         if user_form.is_valid():
             user = user_form.save() 
             
             try:
-                if user.rol == User.Rol.ELEV:
-                    if elev_form.is_valid():
-                        elev_profile = elev_form.save(commit=False)
-                        elev_profile.user = user 
-                        elev_profile.save()
-                    else:
-                        raise forms.ValidationError(f"Datele de elev sunt invalide: {elev_form.errors.as_text()}")
-
-                elif user.rol == User.Rol.PROFESOR:
-                    if prof_form.is_valid():
-                        prof_profile = prof_form.save(commit=False)
-                        prof_profile.user = user 
-                        prof_profile.save()
-                    else:
-                        raise forms.ValidationError(f"Datele de profesor sunt invalide: {prof_form.errors.as_text()}")
+                if elev_form.is_valid():
+                    elev_profile = elev_form.save(commit=False)
+                    elev_profile.user = user 
+                    elev_profile.save()
+                else:
+                    raise forms.ValidationError(f"Datele de elev sunt invalide: {elev_form.errors.as_text()}")
                 
                 login(request, user)
                 messages.success(request, "Cont creat cu succes!")
@@ -134,12 +122,10 @@ def register_view(request):
     else:
         user_form = CustomUserCreationForm()
         elev_form = ElevProfileForm()
-        prof_form = ProfesorProfileForm()
 
     return render(request, 'main/register.html', {
         'user_form': user_form,
         'elev_form': elev_form,
-        'prof_form': prof_form
     })
 
 # --- 3. View-ul pentru Login ---
@@ -314,7 +300,12 @@ def import_elevi_view(request):
     })
 
 #view quiz, ala de personalitate
+@login_required
 def quiz_view(request):
+    if request.user.rol != User.Rol.ELEV:
+        messages.error(request, "Quiz-ul de personalitate este disponibil doar pentru elevi.")
+        return redirect('profil')
+
     quiz = [
         {
             'id': 1,
@@ -356,7 +347,7 @@ def quiz_view(request):
         cod_final = ' '.join(coduri)
 
         # Salvăm rezultatul în Student
-        student = ElevProfile.objects.get(user=request.user)
+        student = get_object_or_404(ElevProfile, user=request.user)
         student.cod_quiz = cod_final
         student.save()
 
@@ -370,35 +361,58 @@ def _extract_text_from_pdf_path(pdf_path: str) -> str:
     return "\n".join((page.extract_text() or "") for page in reader.pages)
 
 
+def _pipeline_ai():
+    # Import lazy: torch/transformers și modelele se încarcă doar la prima folosire, nu la pornirea aplicației
+    try:
+        from Ai import ai_pipeline
+    except Exception:
+        logger.exception("Pipeline-ul AI nu a putut fi importat")
+        return None
+    if not (ai_pipeline.models.get('summarize') and ai_pipeline.models.get('quiz')):
+        return None
+    return ai_pipeline.run_full_pipeline
+
+
+@login_required
 def lectie_ai_view(request, lectie_id: int):
     lectie = get_object_or_404(Lectie, pk=lectie_id)
 
     # pick the most recent PDF for this lesson
-    material = (
+    materiale = (
         MaterialDidactic.objects
+        .select_related("lectie")
         .filter(lectie=lectie, fisier__isnull=False)
+        .exclude(fisier="")
         .order_by("-data_adaugarii")
-        .first()
     )
+    if request.user.rol == User.Rol.PROFESOR:
+        materiale = materiale.filter(autor=request.user)
+    material = materiale.first()
     if not material:
         return render(request, "main/lectie_ai.html", {
             "lectie": lectie,
             "error": "Nu există niciun fișier PDF asociat acestei lecții."
         })
+    _verifica_acces_material(request.user, material)
 
-    pdf_path = material.fisier.path  # local storage ⇒ this works
+    cache_key = f"lectie-ai:{material.pk}:{material.fisier.name}"
+    context = cache.get(cache_key)
+    if context is None:
+        context = _genereaza_lectie_ai(material)
+        if "error" not in context:
+            cache.set(cache_key, context, 60 * 60 * 24)
 
-    # If your pipeline ALREADY accepts PDFs, you can do:
-    # result = run_full_pipeline(pdf_path, num_questions=7, max_tokens_summ=150)
+    return render(request, "main/lectie_ai.html", {"lectie": lectie, "material": material, **context})
 
-    # Otherwise: extract text → write to a temp .txt → call run_full_pipeline(path_to_txt)
-    text = _extract_text_from_pdf_path(pdf_path)
+
+def _genereaza_lectie_ai(material):
+    run_full_pipeline = _pipeline_ai()
+    if run_full_pipeline is None:
+        return {"error": "Generarea AI nu este disponibilă momentan (modelul nu este instalat pe server)."}
+
+    text = _extract_text_from_pdf_path(material.fisier.path)
     if not text.strip():
-        return render(request, "main/lectie_ai.html", {
-            "lectie": lectie,
-            "material": material,
-            "error": "PDF-ul pare gol sau scanat (fără text). Pentru PDF-uri scanate ai nevoie de OCR."
-        })
+        return {"error": "PDF-ul pare gol sau scanat (fără text). Pentru PDF-uri scanate ai nevoie de OCR."}
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=".txt", mode="w", encoding="utf-8") as tmp:
         tmp.write(text)
@@ -406,9 +420,15 @@ def lectie_ai_view(request, lectie_id: int):
 
     try:
         result = run_full_pipeline(tmp_path, num_questions=7, max_tokens_summ=150)
+    except Exception:
+        logger.exception("Pipeline-ul AI a eșuat pentru materialul %s", material.pk)
+        result = None
     finally:
         try: os.unlink(tmp_path)
         except OSError: pass
+
+    if not result:
+        return {"error": "Procesarea nu a returnat rezultat."}
 
     quiz_raw = result.get("quiz_results") or []
 
@@ -421,20 +441,11 @@ def lectie_ai_view(request, lectie_id: int):
             "answer": item.get("answer") or item.get("answer_text") or "",
         })
 
-    if not result:
-        return render(request, "main/lectie_ai.html", {
-            "lectie": lectie,
-            "material": material,
-            "error": "Procesarea nu a returnat rezultat."
-        })
-
-    return render(request, "main/lectie_ai.html", {
-        "lectie": lectie,
-        "material": material,
+    return {
         "summary": result.get("final_summary", ""),
         "quiz": quiz,  # <— normalized
         "lang": result.get("original_lang", "en"),
-    })
+    }
 
 def _verifica_acces_material(user, material):
     if user.rol == User.Rol.ELEV:

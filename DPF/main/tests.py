@@ -8,10 +8,12 @@ from unittest import mock
 from PIL import Image
 
 from django.core.cache import cache
+from django.core.management import CommandError, call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from .forms import CustomUserCreationForm
 from .models import ElevProfile, Lectie, Materie, MaterialDidactic, User
 
 
@@ -166,3 +168,125 @@ class RezumatSelectieTests(TestCase):
         response = self.post()
         # Then
         self.assertEqual(response.status_code, 429)
+
+
+class LectieAiTests(MediaTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        lectie = Lectie.objects.create(materie=Materie.objects.create(nume='Informatica'), an_studiu=9, titlu='Algoritmi')
+        MaterialDidactic.objects.create(
+            lectie=lectie, autor=creeaza_profesor('prof'), titlu='Curs',
+            fisier=SimpleUploadedFile('curs.pdf', b'%PDF-1.4 test', content_type='application/pdf'),
+        )
+        self.url = reverse('lectie_ai', args=[lectie.pk])
+
+    def test_anonim_este_redirectionat_la_login(self):
+        # When
+        response = self.client.get(self.url)
+        # Then
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.url.startswith(reverse('login')))
+
+    def test_elev_din_alt_an_primeste_404(self):
+        # Given
+        self.client.force_login(creeaza_elev('elev10', an_studiu=10))
+        # When
+        response = self.client.get(self.url)
+        # Then
+        self.assertEqual(response.status_code, 404)
+
+    @mock.patch('main.views._pipeline_ai', return_value=None)
+    def test_fara_model_afiseaza_mesaj_in_loc_de_500(self, _pipeline):
+        # Given
+        self.client.force_login(creeaza_elev('elev9', an_studiu=9))
+        # When
+        response = self.client.get(self.url)
+        # Then
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('nu este disponibilă', response.context['error'])
+
+    @mock.patch('main.views._extract_text_from_pdf_path', return_value='Text lectie.')
+    @mock.patch('main.views._pipeline_ai')
+    def test_rezultatul_este_pastrat_in_cache_per_material(self, pipeline, _extract):
+        # Given
+        pipeline.return_value.return_value = {'final_summary': 'Rezumat', 'quiz_results': [], 'original_lang': 'en'}
+        self.client.force_login(creeaza_elev('elev9', an_studiu=9))
+        # When
+        self.client.get(self.url)
+        response = self.client.get(self.url)
+        # Then
+        self.assertEqual(response.context['summary'], 'Rezumat')
+        self.assertEqual(pipeline.return_value.call_count, 1)
+
+
+class InregistrareTests(TestCase):
+    def test_formularul_public_nu_expune_rolul(self):
+        # Then
+        self.assertNotIn('rol', CustomUserCreationForm().fields)
+
+    def test_rolul_trimis_in_cerere_este_ignorat(self):
+        # Given
+        data = {
+            'username': 'nou', 'first_name': 'Ion', 'last_name': 'Pop',
+            'password1': 'Parola-Sigura-2025', 'password2': 'Parola-Sigura-2025',
+            'rol': User.Rol.PROFESOR, 'an_studiu': 9, 'clasa_litera': 'A',
+        }
+        # When
+        self.client.post(reverse('register'), data)
+        # Then
+        self.assertEqual(User.objects.get(username='nou').rol, User.Rol.ELEV)
+
+
+class QuizPersonalitateTests(TestCase):
+    def test_anonim_este_redirectionat_la_login(self):
+        # When
+        response = self.client.post(reverse('quiz'), {'q_1': 'x'})
+        # Then
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.url.startswith(reverse('login')))
+
+    def test_profesorul_nu_primeste_eroare_500(self):
+        # Given
+        self.client.force_login(creeaza_profesor('prof'))
+        # When
+        response = self.client.post(reverse('quiz'), {'q_1': 'x'})
+        # Then
+        self.assertRedirects(response, reverse('profil'))
+
+    def test_elevul_salveaza_codul(self):
+        # Given
+        elev = creeaza_elev('elev')
+        self.client.force_login(elev)
+        # When
+        self.client.post(reverse('quiz'), {'q_1': 'a', 'q_2': 'b'})
+        # Then
+        self.assertEqual(ElevProfile.objects.get(user=elev).cod_quiz, 'a b')
+
+
+class ImportEleviCommandTests(TestCase):
+    def scrie_csv(self, continut):
+        fisier = tempfile.NamedTemporaryFile('w', suffix='.csv', delete=False, encoding='utf-8')
+        fisier.write(continut)
+        fisier.close()
+        self.addCleanup(os.unlink, fisier.name)
+        return fisier.name
+
+    def test_un_rand_invalid_anuleaza_importul_si_nu_raporteaza_conturi(self):
+        # Given
+        cale = self.scrie_csv('Nume,Prenume\nPopescu,Ion\nDoarNume\n')
+        out = io.StringIO()
+        # When
+        with self.assertRaises(CommandError):
+            call_command('import_elevi', '9', 'A', cale, stdout=out)
+        # Then
+        self.assertFalse(User.objects.filter(username='popescu.ion').exists())
+        self.assertNotIn('Import finalizat', out.getvalue())
+
+    def test_import_valid_creeaza_conturile(self):
+        # Given
+        cale = self.scrie_csv('Nume,Prenume\nPopescu,Ion\n')
+        # When
+        call_command('import_elevi', '9', 'A', cale, stdout=io.StringIO())
+        # Then
+        self.assertTrue(ElevProfile.objects.filter(user__username='popescu.ion', an_studiu=9).exists())

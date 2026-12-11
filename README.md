@@ -60,6 +60,8 @@ The core components of the project are:
     cp .env.example .env
     ```
 
+    The AI lesson page needs the ML packages (`torch`, `transformers`, `spacy`) and the model folders `Ai/t5-large` and `Ai/quiz_model`, which are not stored in git. Without them the rest of the app works and that page shows a "not available" message.
+
 5.  **Run Migrations:**
     ```bash
     python manage.py makemigrations
