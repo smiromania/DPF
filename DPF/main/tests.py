@@ -1,9 +1,13 @@
 import io
+import json
+import os
 import shutil
 import tempfile
+from unittest import mock
 
 from PIL import Image
 
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -112,3 +116,53 @@ class PozaProfilTests(MediaTestCase):
         response = self.client.post(reverse('profil'), {'poza_profil': imagine_png()})
         # Then
         self.assertRedirects(response, reverse('profil'))
+
+
+class RezumatSelectieTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.url = reverse('api_summarize_selection')
+        self.body = json.dumps({'text': 'Un fragment de lectie suficient de lung pentru rezumat.'})
+
+    def post(self):
+        return self.client.post(self.url, self.body, content_type='application/json')
+
+    def test_anonim_este_redirectionat_la_login(self):
+        # When
+        response = self.post()
+        # Then
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.url.startswith(reverse('login')))
+
+    def test_get_nu_este_permis(self):
+        # Given
+        self.client.force_login(creeaza_elev('elev'))
+        # When
+        response = self.client.get(self.url)
+        # Then
+        self.assertEqual(response.status_code, 405)
+
+    @mock.patch.dict(os.environ, {'MY_API_KEY': 'cheie-test'})
+    @mock.patch('main.views.OpenAI')
+    def test_eroarea_openai_nu_este_trimisa_clientului(self, openai):
+        # Given
+        openai.return_value.chat.completions.create.side_effect = RuntimeError('detaliu-intern-secret')
+        self.client.force_login(creeaza_elev('elev'))
+        # When
+        with self.assertLogs('main.views', level='ERROR'):
+            response = self.post()
+        # Then
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn('detaliu-intern-secret', response.json()['error'])
+
+    @mock.patch.dict(os.environ, {'MY_API_KEY': ''})
+    def test_limita_de_cereri_per_utilizator(self):
+        # Given
+        self.client.force_login(creeaza_elev('elev'))
+        with self.assertLogs('main.views', level='ERROR'):
+            for _ in range(10):
+                self.post()
+        # When
+        response = self.post()
+        # Then
+        self.assertEqual(response.status_code, 429)

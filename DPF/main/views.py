@@ -1,12 +1,12 @@
 # DPF/main/views.py
 import json
+import logging
 import os
 import tempfile
 import re
 from pathlib import Path
 
 from PyPDF2 import PdfReader
-from django.core.exceptions import ImproperlyConfigured
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import login, authenticate, logout
@@ -14,7 +14,9 @@ from django.contrib.auth.forms import AuthenticationForm
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.admin.views.decorators import staff_member_required # Importat o singură dată
+from django.core.cache import cache
 from django.db import transaction
+from django.views.decorators.http import require_POST
 from django import forms # Necesar pentru 'raise forms.ValidationError'
 from Ai.ai_pipeline import run_full_pipeline  # adjust import
 from .models import MaterialDidactic, User, ElevProfile, ProfesorProfile, Lectie, Mesaj # Adaugă Mesaj
@@ -26,6 +28,11 @@ from openai import OpenAI
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+
+logger = logging.getLogger(__name__)
+
+REZUMAT_LIMITA_CERERI = 10
+REZUMAT_FEREASTRA_SECUNDE = 60
 
 
 # Importăm Formularele
@@ -497,7 +504,23 @@ def material_text_view(request, pk):
         "text": text,
     })
 
+def _limita_depasita(user) -> bool:
+    key = f"rezumat-selectie:{user.pk}"
+    if cache.add(key, 1, REZUMAT_FEREASTRA_SECUNDE):
+        return False
+    try:
+        return cache.incr(key) > REZUMAT_LIMITA_CERERI
+    except ValueError:  # cheia a expirat între add și incr
+        cache.add(key, 1, REZUMAT_FEREASTRA_SECUNDE)
+        return False
+
+
+@login_required
+@require_POST
 def api_summarize_selection(request):
+    if _limita_depasita(request.user):
+        return JsonResponse({"error": "Prea multe cereri. Încearcă din nou peste un minut."}, status=429)
+
     def _shorten(text: str, max_chars: int = 8000) -> str:
         if len(text) <= max_chars:
             return text
@@ -547,15 +570,10 @@ def api_summarize_selection(request):
         # Fallback instruction if the user hasn’t set one
         cod_quiz = "Oferă un răspuns scurt și clar bazat pe selecția de mai jos."
 
-    # choose the token (API key): prefer per-user stored key, fallback to settings
-    def env_required(name: str) -> str:
-        val = os.getenv(name)
-        if not val:
-            raise ImproperlyConfigured(f"Missing required environment variable: {name}")
-        return val
-    api_key = env_required("MY_API_KEY")
+    api_key = os.getenv("MY_API_KEY")
     if not api_key:
-        return JsonResponse({"error": "Cheia OpenAI nu este configurată pe server."}, status=500)
+        logger.error("MY_API_KEY nu este setată; rezumatul selecției nu poate rula.")
+        return JsonResponse({"error": "Serviciul de rezumat nu este disponibil momentan."}, status=503)
 
     # --- OpenAI call ---
     try:
@@ -587,8 +605,9 @@ def api_summarize_selection(request):
         summary = completion.choices[0].message.content.strip()
 
         return JsonResponse({"summary": summary})
-    except Exception as e:
-        return JsonResponse({"error": f"Eroare la apelul OpenAI: {e}"}, status=500)
+    except Exception:
+        logger.exception("Eroare la apelul OpenAI pentru rezumatul selecției")
+        return JsonResponse({"error": "Nu am putut genera rezumatul. Încearcă din nou."}, status=502)
 
 
 @login_required
