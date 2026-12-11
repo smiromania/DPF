@@ -54,18 +54,24 @@ The core components of the project are:
     pip install -r requirments.txt
     ```
 
-4.  **Run Migrations:**
+4.  **Configure Environment Variables:**
+    Copy `.env.example` to `.env` and fill in the values. `SECRET_KEY` and `DATABASE_URL` are required; `DEBUG` is off unless set to `True`; `ALLOWED_HOSTS` is a comma-separated list; `MY_API_KEY` is the OpenAI key.
+    ```bash
+    cp .env.example .env
+    ```
+
+5.  **Run Migrations:**
     ```bash
     python manage.py makemigrations
     python manage.py migrate
     ```
 
-5.  **Create a Superuser (Admin):**
+6.  **Create a Superuser (Admin):**
     ```bash
     python manage.py createsuperuser
     ```
 
-6.  **Run the Server:**
+7.  **Run the Server:**
     ```bash
     python manage.py runserver
     ```
