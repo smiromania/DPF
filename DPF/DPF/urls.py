@@ -14,6 +14,6 @@ urlpatterns = [
     path('', include('main.urls')),
 ]
 
-# Adăugăm configurarea pentru fișierele MEDIA (așa cum am făcut înainte)
+# Doar pozele de profil; materialele didactice trec prin material_fisier_view (cu verificare de acces)
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    urlpatterns += static(settings.MEDIA_URL + 'poze_profil/', document_root=settings.MEDIA_ROOT / 'poze_profil')

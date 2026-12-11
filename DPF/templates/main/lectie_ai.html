@@ -29,7 +29,7 @@
 
     {% if material %}
       <p class="muted" style="margin-top:.75rem;">
-        Sursă: <a href="{{ material.fisier.url }}" target="_blank">{{ material.titlu }}</a>
+        Sursă: <a href="{% url 'material_fisier' material.pk %}" target="_blank">{{ material.titlu }}</a>
       </p>
     {% endif %}
   {% endif %}

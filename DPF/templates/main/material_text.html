@@ -13,7 +13,7 @@
 
   <div class="material-actions" style="margin:1rem 0;">
     <a class="btn btn--primary" href="{% url 'lectie_ai' material.lectie.pk %}">Generează rezumat &amp; quiz</a>
-    <a class="btn" href="{{ material.fisier.url }}" target="_blank" rel="noopener">Descarcă originalul</a>
+    <a class="btn" href="{% url 'material_fisier' material.pk %}" target="_blank" rel="noopener">Descarcă originalul</a>
     <a class="btn" href="javascript:history.back()">Înapoi</a>
   </div>
 

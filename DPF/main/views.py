@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PyPDF2 import PdfReader
 from django.core.exceptions import ImproperlyConfigured
-from django.http import Http404, JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import login, authenticate, logout
 from django.contrib.auth.forms import AuthenticationForm
@@ -422,6 +422,31 @@ def lectie_ai_view(request, lectie_id: int):
         "lang": result.get("original_lang", "en"),
     })
 
+def _verifica_acces_material(user, material):
+    if user.rol == User.Rol.ELEV:
+        try:
+            an_elev = user.elev_profile.an_studiu
+        except ElevProfile.DoesNotExist:
+            raise Http404()
+        if material.lectie.an_studiu != an_elev:
+            raise Http404()
+    elif user.rol == User.Rol.PROFESOR:
+        if material.autor_id != user.id:
+            raise Http404()
+
+
+@login_required
+def material_fisier_view(request, pk):
+    material = get_object_or_404(MaterialDidactic.objects.select_related("lectie"), pk=pk)
+    _verifica_acces_material(request.user, material)
+    if not material.fisier:
+        raise Http404()
+    try:
+        return FileResponse(material.fisier.open("rb"), filename=os.path.basename(material.fisier.name))
+    except FileNotFoundError:
+        raise Http404()
+
+
 @login_required # Accesibil doar utilizatorilor logați
 def material_text_view(request, pk):
     def clean_extracted_text(raw: str) -> str:
@@ -455,17 +480,7 @@ def material_text_view(request, pk):
         return t.strip()
     material = get_object_or_404(MaterialDidactic.objects.select_related("lectie", "lectie__materie", "autor"),pk=pk,)
 
-    # Access control similar to your materii_view
-    if request.user.rol == User.Rol.ELEV:
-        try:
-            an_elev = request.user.elev_profile.an_studiu
-        except ElevProfile.DoesNotExist:
-            raise Http404()
-        if material.lectie.an_studiu != an_elev:
-            raise Http404()
-    elif request.user.rol == User.Rol.PROFESOR:
-        if material.autor_id != request.user.id:
-            raise Http404()
+    _verifica_acces_material(request.user, material)
 
     text = _extract_text_from_pdf_path(material.fisier.path)
     text = clean_extracted_text(text)

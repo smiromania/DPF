@@ -13,6 +13,7 @@ urlpatterns = [
     path('quiz/',views.quiz_view, name='quiz'),
     path("lectii/<int:lectie_id>/ai/", views.lectie_ai_view, name="lectie_ai"),
     path("material/<int:pk>/", views.material_text_view, name="material_text"),
+    path("material/<int:pk>/fisier/", views.material_fisier_view, name="material_fisier"),
     path("api/summarize-selection/", views.api_summarize_selection, name="api_summarize_selection"),
     path('lectie_ai/<int:lectie_id>/', views.lectie_ai_view, name='lectie_ai'),
     path('quiz/', views.quiz_view, name='quiz'),

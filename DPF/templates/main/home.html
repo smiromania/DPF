@@ -61,7 +61,7 @@
       <ul class="recent-list">
         {% for m in materiale_recente %}
           <li>
-            <a class="about-link" href="{{ m.fisier.url }}" target="_blank">
+            <a class="about-link" href="{% url 'material_fisier' m.pk %}" target="_blank">
               {{ m.titlu }} <span class="muted">({{ m.materie.nume }}{{ m.data_adaugarii|date:"d.m.Y" }})</span>
             </a>
           </li>
