@@ -2,6 +2,7 @@
 
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
+from django.core.validators import FileExtensionValidator
 from .models import User, ElevProfile, ProfesorProfile, Materie
 
 # --- 1. Formularul de Înregistrare Customizat ---
@@ -34,6 +35,17 @@ class ProfesorProfileForm(forms.ModelForm):
     class Meta:
         model = ProfesorProfile
         fields = ['materie_predata']
+
+class PozaProfilForm(forms.ModelForm):
+    # ImageField verifică imaginea cu Pillow; lista de extensii exclude SVG/HTML
+    poza_profil = forms.ImageField(
+        required=True,
+        validators=[FileExtensionValidator(allowed_extensions=['jpg', 'jpeg', 'png', 'gif', 'webp'])],
+    )
+
+    class Meta:
+        model = ElevProfile
+        fields = ['poza_profil']
 
 # --- 4. Formularul pentru Import Elevi ---
 class ImportEleviForm(forms.Form):

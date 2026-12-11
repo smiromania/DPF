@@ -1,5 +1,8 @@
+import io
 import shutil
 import tempfile
+
+from PIL import Image
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
@@ -62,3 +65,50 @@ class MaterialFisierTests(MediaTestCase):
         # Then
         self.assertEqual(response.status_code, 200)
         self.assertEqual(b''.join(response.streaming_content), b'%PDF-1.4 test')
+
+
+def imagine_png():
+    buffer = io.BytesIO()
+    Image.new('RGB', (2, 2)).save(buffer, format='PNG')
+    return SimpleUploadedFile('poza.png', buffer.getvalue(), content_type='image/png')
+
+
+class PozaProfilTests(MediaTestCase):
+    def test_elev_incarca_o_imagine_valida(self):
+        # Given
+        elev = creeaza_elev('elev')
+        self.client.force_login(elev)
+        # When
+        response = self.client.post(reverse('profil'), {'poza_profil': imagine_png()})
+        # Then
+        self.assertRedirects(response, reverse('profil'))
+        self.assertTrue(ElevProfile.objects.get(user=elev).poza_profil.name.startswith('poze_profil/'))
+
+    def test_html_deghizat_in_png_este_respins(self):
+        # Given
+        elev = creeaza_elev('elev')
+        self.client.force_login(elev)
+        fisier = SimpleUploadedFile('poza.png', b'<script>alert(1)</script>', content_type='image/png')
+        # When
+        response = self.client.post(reverse('profil'), {'poza_profil': fisier})
+        # Then
+        self.assertRedirects(response, reverse('profil'))
+        self.assertFalse(ElevProfile.objects.get(user=elev).poza_profil)
+
+    def test_svg_este_respins(self):
+        # Given
+        elev = creeaza_elev('elev')
+        self.client.force_login(elev)
+        fisier = SimpleUploadedFile('poza.svg', b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', content_type='image/svg+xml')
+        # When
+        self.client.post(reverse('profil'), {'poza_profil': fisier})
+        # Then
+        self.assertFalse(ElevProfile.objects.get(user=elev).poza_profil)
+
+    def test_profesorul_nu_primeste_eroare_500(self):
+        # Given
+        self.client.force_login(creeaza_profesor('prof'))
+        # When
+        response = self.client.post(reverse('profil'), {'poza_profil': imagine_png()})
+        # Then
+        self.assertRedirects(response, reverse('profil'))

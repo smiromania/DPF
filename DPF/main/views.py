@@ -33,7 +33,8 @@ from .forms import (
     CustomUserCreationForm, 
     ElevProfileForm, 
     ProfesorProfileForm, 
-    ImportEleviForm
+    ImportEleviForm,
+    PozaProfilForm,
 )
 
 # Importuri pentru logica de import CSV
@@ -190,10 +191,16 @@ def profil_view(request):
         'cod_quiz_completat': cod_quiz_completat,
     }
 
-    if request.method == 'POST' and 'poza_profil' in request.FILES:
-        elev_profile.poza_profil = request.FILES['poza_profil']
-        elev_profile.save()
-        messages.success(request, "Poza a fost actualizată cu succes!")
+    if request.method == 'POST':
+        if elev_profile is None:
+            messages.error(request, "Doar elevii pot încărca o poză de profil.")
+            return redirect('profil')
+        form = PozaProfilForm(request.POST, request.FILES, instance=elev_profile)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Poza a fost actualizată cu succes!")
+        else:
+            messages.error(request, "Fișierul trebuie să fie o imagine validă (jpg, png, gif, webp).")
         return redirect('profil')
 
 

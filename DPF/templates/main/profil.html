@@ -48,6 +48,7 @@
     </div>
 
     <!-- Formular upload poză (preview local) -->
+    {% if elev_profile %}
     <form method="POST" enctype="multipart/form-data" class="upload-form">
       {% csrf_token %}
       <label class="file-label">
@@ -56,6 +57,7 @@
       </label>
       <button type="submit" class="btn-upload">Actualizează poza</button>
     </form>
+    {% endif %}
   </div>
 </div>
 
